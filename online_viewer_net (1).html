@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Endless Car Runner - Drag to Move</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background: #222;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            color: white;
+            /* Prevents accidental scrolling/zooming on mobile while dragging */
+            touch-action: none; 
+        }
+
+        #gameContainer {
+            position: relative;
+            width: 400px;
+            height: 600px;
+            background: #333;
+            border: 4px solid #fff;
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        /* Road lines animation */
+        .road-line {
+            position: absolute;
+            width: 8px;
+            height: 50px;
+            background: #fff;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        /* Player Car */
+        #player {
+            position: absolute;
+            bottom: 20px;
+            width: 40px;
+            height: 70px;
+            background: #ff3838;
+            border-radius: 6px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+            cursor: grab;
+        }
+        
+        #player:active {
+            cursor: grabbing;
+        }
+
+        /* Car Details (Headlights & Windshield) */
+        #player::before {
+            content: '';
+            position: absolute;
+            top: 10px;
+            left: 5px;
+            right: 5px;
+            height: 12px;
+            background: #a4b0be;
+            border-radius: 2px;
+        }
+
+        /* Obstacle Cars */
+        .obstacle {
+            position: absolute;
+            width: 40px;
+            height: 70px;
+            background: #1e90ff;
+            border-radius: 6px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+        }
+
+        /* UI Elements */
+        #scoreBoard {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            font-size: 20px;
+            font-weight: bold;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 5px 15px;
+            border-radius: 20px;
+            z-index: 10;
+            pointer-events: none; /* Allows dragging "through" the scoreboard */
+        }
+
+        #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+        }
+
+        #gameOverScreen.hidden {
+            display: none;
+        }
+
+        #gameOverScreen h1 {
+            color: #ff3838;
+            font-size: 40px;
+            margin-bottom: 10px;
+        }
+
+        #finalScore {
+            font-size: 20px;
+            margin-bottom: 20px;
+        }
+
+        #startBtn {
+            padding: 12px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #fff;
+            background: #2ed573;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        #startBtn:hover {
+            background: #26af5f;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div id="scoreBoard">Score: <span id="score">0</span></div>
+        <div id="player"></div>
+
+        <div id="gameOverScreen">
+            <h1 id="menuTitle">Endless Driver</h1>
+            <p id="finalScore"></p>
+            <button id="startBtn">Start Game</button>
+        </div>
+    </div>
+
+    <script>
+        const container = document.getElementById('gameContainer');
+        const player = document.getElementById('player');
+        const scoreBoard = document.getElementById('score');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const menuTitle = document.getElementById('menuTitle');
+        const finalScore = document.getElementById('finalScore');
+        const startBtn = document.getElementById('startBtn');
+
+        let gameActive = false;
+        let isDragging = false;
+        let dragOffset = 0; // Tracks where inside the car you grabbed it
+
+        let score = 0;
+        let speed = 5;
+        let obstacles = [];
+        let roadLines = [];
+        let animationFrameId;
+
+        const containerWidth = 400;
+        const containerHeight = 600;
+        const carWidth = 40;
+        const carHeight = 70;
+
+        // Initialize Road Lines
+        function createRoadLines() {
+            for (let i = 0; i < 5; i++) {
+                let line = document.createElement('div');
+                line.classList.add('road-line');
+                line.style.top = (i * 150) + 'px';
+                container.appendChild(line);
+                roadLines.push(line);
+            }
+        }
+        createRoadLines();
+
+        // --- DRAG SYSTEM LOGIC ---
+
+        // Start Drag (Mouse & Touch)
+        function startDrag(e) {
+            if (!gameActive) return;
+            isDragging = true;
+
+            // Get client X depending on Mouse or Touch event
+            const clientX = e.type.includes('touch') ? e.touches[0].clientX : e.clientX;
+            const rect = player.getBoundingClientRect();
+            
+            // Calculate where the cursor is relative to the car's left edge
+            dragOffset = clientX - rect.left;
+        }
+
+        // Handle Dragging Movement
+        function doDrag(e) {
+            if (!isDragging || !gameActive) return;
+
+            const clientX = e.type.includes('touch') ? e.touches[0].clientX : e.clientX;
+            const containerRect = container.getBoundingClientRect();
+            
+            // Calculate new X position relative to the container boundaries
+            let carX = clientX - containerRect.left - dragOffset;
+            
+            // Boundary enforcement (Keep car inside the container)
+            if (carX < 0) carX = 0;
+            if (carX > containerWidth - carWidth) carX = containerWidth - carWidth;
+            
+            player.style.left = carX + 'px';
+        }
+
+        // End Drag
+        function stopDrag() {
+            isDragging = false;
+        }
+
+        // Event listeners attached to the Player Car for initial press
+        player.addEventListener('mousedown', startDrag);
+        player.addEventListener('touchstart', startDrag, { passive: true });
+
+        // Event listeners attached to the whole window so dragging doesn't break if you move your finger/mouse too fast
+        window.addEventListener('mousemove', doDrag);
+        window.addEventListener('touchmove', doDrag, { passive: false });
+
+        window.addEventListener('mouseup', stopDrag);
+        window.addEventListener('touchend', stopDrag);
+
+
+        // --- GAME LOOP & MECHANICS ---
+
+        // Spawn Enemy Obstacles
+        function spawnObstacle() {
+            if (!gameActive) return;
+            
+            let obstacle = document.createElement('div');
+            obstacle.classList.add('obstacle');
+            
+            let randomX = Math.floor(Math.random() * (containerWidth - carWidth));
+            obstacle.style.left = randomX + 'px';
+            obstacle.style.top = '-70px';
+            
+            const colors = ['#1e90ff', '#ffa502', '#2ed573', '#9b59b6'];
+            obstacle.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+
+            container.appendChild(obstacle);
+            obstacles.push(obstacle);
+
+            let nextSpawn = Math.max(1000, 2000 - (score * 20));
+            setTimeout(spawnObstacle, nextSpawn);
+        }
+
+        // Collision Detection
+        function isColliding(rect1, rect2) {
+            return !(
+                rect1.bottom < rect2.top ||
+                rect1.top > rect2.bottom ||
+                rect1.right < rect2.left ||
+                rect1.left > rect2.right
+            );
+        }
+
+        // Main Loop
+        function updateGame() {
+            if (!gameActive) return;
+
+            // Move Road Lines
+            roadLines.forEach(line => {
+                let top = parseInt(line.style.top) + speed;
+                if (top >= containerHeight) top = -50;
+                line.style.top = top + 'px';
+            });
+
+            // Move and Manage Obstacles
+            let playerRect = player.getBoundingClientRect();
+            
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let obs = obstacles[i];
+                let top = parseInt(obs.style.top) + speed;
+                obs.style.top = top + 'px';
+
+                let obsRect = obs.getBoundingClientRect();
+                if (isColliding(playerRect, obsRect)) {
+                    endGame();
+                    return;
+                }
+
+                if (top > containerHeight) {
+                    obs.remove();
+                    obstacles.splice(i, 1);
+                    score++;
+                    scoreBoard.innerText = score;
+
+                    if (score % 5 === 0) {
+                        speed += 0.5;
+                    }
+                }
+            }
+
+            animationFrameId = requestAnimationFrame(updateGame);
+        }
+
+        // Start / Reset Game
+        function startGame() {
+            obstacles.forEach(obs => obs.remove());
+            obstacles = [];
+            score = 0;
+            speed = 5;
+            scoreBoard.innerText = score;
+            
+            player.style.left = (containerWidth / 2 - carWidth / 2) + 'px';
+
+            gameActive = true;
+            isDragging = false;
+            gameOverScreen.classList.add('hidden');
+
+            spawnObstacle();
+            updateGame();
+        }
+
+        function endGame() {
+            gameActive = false;
+            isDragging = false;
+            cancelAnimationFrame(animationFrameId);
+            
+            menuTitle.innerText = "Game Over";
+            finalScore.innerText = `You dodged ${score} cars!`;
+            startBtn.innerText = "Play Again";
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        startBtn.addEventListener('click', startGame);
+    </script>
+</body>
+</html>
